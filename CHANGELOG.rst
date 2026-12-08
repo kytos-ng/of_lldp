@@ -9,6 +9,8 @@ All notable changes to the of_lldp NApp will be documented in this file.
 Changed
 =======
 - Subscribed to ``kytos/of_core.switch.interface(s).created`` to be more reliable when handling the of_lldp flow and respective vlan usage
+- Openapi schema updated to reflect correct outputs and inputs restrictions.
+- Now the API endpoints validate request bodies to the openapi schema.
 
 Fixed
 =====

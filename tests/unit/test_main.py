@@ -680,7 +680,7 @@ class TestMain:
 
     async def test_rest_get_lldp_interfaces(self):
         """Test get_lldp_interfaces method."""
-        endpoint = f"{self.base_endpoint}/interfaces"
+        endpoint = f"{self.base_endpoint}/interfaces/"
         response = await self.api_client.get(endpoint)
         expected_data = {"interfaces": ['00:00:00:00:00:00:00:01:1',
                                         '00:00:00:00:00:00:00:01:2',
@@ -697,12 +697,12 @@ class TestMain:
                                '00:00:00:00:00:00:00:02:2']}
         self.napp.controller.loop = asyncio.get_running_loop()
         self.napp.publish_liveness_status = MagicMock()
-        endpoint = f"{self.base_endpoint}/interfaces/disable"
+        endpoint = f"{self.base_endpoint}/interfaces/disable/"
         response = await self.api_client.post(endpoint, json=data)
         assert response.status_code == 200
         assert self.napp.liveness_controller.disable_interfaces.call_count == 1
         assert self.napp.publish_liveness_status.call_count == 1
-        endpoint = f"{self.base_endpoint}/interfaces/enable"
+        endpoint = f"{self.base_endpoint}/interfaces/enable/"
         response = await self.api_client.post(endpoint, json=data)
         assert response.status_code == 200
 
@@ -728,7 +728,7 @@ class TestMain:
                                '00:00:00:00:00:00:00:04:1']}
         self.napp.controller.loop = asyncio.get_running_loop()
         self.napp.publish_liveness_status = MagicMock()
-        url = f'{self.base_endpoint}/interfaces/disable'
+        url = f'{self.base_endpoint}/interfaces/disable/'
         response = await self.api_client.post(url, json=data)
         assert response.status_code == 400
         assert self.napp.publish_liveness_status.call_count == 1
@@ -739,20 +739,20 @@ class TestMain:
 
     async def test_get_time(self):
         """Test get polling time."""
-        url = f"{self.base_endpoint}/polling_time"
+        url = f"{self.base_endpoint}/polling_time/"
         response = await self.api_client.get(url)
         assert response.status_code == 200
 
     async def test_set_polling_time(self):
         """Test update polling time."""
-        url = f"{self.base_endpoint}/polling_time"
+        url = f"{self.base_endpoint}/polling_time/"
         data = {'polling_time': 5}
         response = await self.api_client.post(url, json=data)
         assert response.status_code == 200
 
     async def test_set_time_400(self):
         """Test fail case the update polling time."""
-        url = f"{self.base_endpoint}/polling_time"
+        url = f"{self.base_endpoint}/polling_time/"
         data = {'polling_time': 'A'}
         response = await self.api_client.post(url, json=data)
         assert response.status_code == 400
@@ -762,7 +762,7 @@ class TestMain:
         self.napp.controller.loop = asyncio.get_running_loop()
         self.napp.liveness_manager.enable = MagicMock()
         self.napp.publish_liveness_status = MagicMock()
-        url = f"{self.base_endpoint}/liveness/enable"
+        url = f"{self.base_endpoint}/liveness/enable/"
         data = {"interfaces": ["00:00:00:00:00:00:00:01:1"]}
         response = await self.api_client.post(url, json=data)
         assert response.status_code == 200
@@ -776,7 +776,7 @@ class TestMain:
         self.napp.controller.loop = asyncio.get_running_loop()
         self.napp.liveness_manager.disable = MagicMock()
         self.napp.publish_liveness_status = MagicMock()
-        url = f"{self.base_endpoint}/liveness/disable"
+        url = f"{self.base_endpoint}/liveness/disable/"
         data = {"interfaces": ["00:00:00:00:00:00:00:01:1"]}
         response = await self.api_client.post(url, json=data)
         assert response.status_code == 200

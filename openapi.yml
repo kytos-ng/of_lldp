@@ -4,26 +4,22 @@ info:
   title: of_lldp
   description: Discover network-to-network interfaces (NNIs) using the LLDP protocol.
 servers:
-  - url: http://localhost:8181/api/kytos/of_lldp
-    description: Local server.
+  - url: /api/kytos/of_lldp
 paths:
   /v1/interfaces/:
     get:
       summary: List interfaces available to receive the LLDP packet.
       description: List interfaces available to receive the LLDP packet.
-      operationId: list_interfaces
+      operationId: get_lldp_interfaces
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Lista'
-                example:           # Child of media type because we use $ref above
-                  # Properties of a referenced object
-                  interfaces: ["00:00:00:00:00:00:00:04:65534","00:00:00:00:00:00:00:03:65534"]
+                $ref: '#/components/schemas/Interfaces'
+              example:
+                interfaces: ["00:00:00:00:00:00:00:04:65534","00:00:00:00:00:00:00:03:65534"]
 
 
   /v1/interfaces/enable/:
@@ -37,19 +33,20 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Lista'
+              $ref: '#/components/schemas/Interfaces'
             example:           # Child of media type because we use $ref above
                 # Properties of a referenced object
                 interfaces: ["00:00:00:00:00:00:00:04:65534","00:00:00:00:00:00:00:03:65534"]
       responses:
-          '200':
-            description: OK
-            content:
-              application/json:
-                schema:
-                  $ref: '#/components/schemas/Lista'
-          '400':
-            description: No interfaces were found.
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: string
+              example: All the requested interfaces have been enabled.
+        '404':
+          description: No interfaces were found.
 
   /v1/interfaces/disable/:
     post:
@@ -62,7 +59,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Lista'
+              $ref: '#/components/schemas/Interfaces'
             example:           # Child of media type because we use $ref above
                 # Properties of a referenced object
                 interfaces: ["00:00:00:00:00:00:00:04:65534","00:00:00:00:00:00:00:03:65534"]
@@ -72,13 +69,14 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Lista'
-        '400':
-          description: Some interfaces have not been disabled.
+                type: string
+              example: All the requested interfaces have been disabled.
+        '404':
+          description: No interfaces were found.
 
   /v1/liveness/enable/:
     post:
-      summary: Enable Link Livenes
+      summary: Enable Link Liveness
       description: Enable liveness
       operationId: enable_liveness
       requestBody:
@@ -87,7 +85,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Lista'
+              $ref: '#/components/schemas/LivenessInterfacesRequest'
             example:          
                 interfaces: ["00:00:00:00:00:00:00:01:1","00:00:00:00:00:00:00:02:1"]
       responses:
@@ -95,7 +93,10 @@ paths:
           description: OK
           content:
             application/json:
-              schema: {}
+              schema:
+                type: object
+                maxProperties: 0
+              example: {}
         '400':
           description: Invalid payload.
         '404':
@@ -103,7 +104,7 @@ paths:
 
   /v1/liveness/disable/:
     post:
-      summary: Disable Link Livenes
+      summary: Disable Link Liveness
       description: Disable liveness
       operationId: disable_liveness
       requestBody:
@@ -112,7 +113,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Lista'
+              $ref: '#/components/schemas/LivenessInterfacesRequest'
             example:          
                 interfaces: ["00:00:00:00:00:00:00:01:1","00:00:00:00:00:00:00:02:1"]
       responses:
@@ -120,7 +121,10 @@ paths:
           description: OK
           content:
             application/json:
-              schema: {}
+              schema:
+                type: object
+                maxProperties: 0
+              example: {}
         '400':
           description: Invalid payload.
         '404':
@@ -131,6 +135,14 @@ paths:
       summary: Get liveness interfaces status
       description: Get liveness interface status
       operationId: get_liveness_interfaces
+      parameters:
+        - name: interface_id
+          in: query
+          required: false
+          description: Return only the liveness status of this interface.
+          schema:
+            type: string
+          example: "00:00:00:00:00:00:00:01:1"
       responses:
         '200':
           description: OK
@@ -143,7 +155,7 @@ paths:
     get:
       summary: Get liveness interfaces pairs status
       description: Get liveness interfaces pairs status
-      operationId: get_liveness_pairs
+      operationId: get_liveness_interface_pairs
       responses:
         '200':
           description: OK
@@ -151,12 +163,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LivenessInterfacesPairs'
+              example:
+                pairs: []
 
-  /v1/polling_time:
+  /v1/polling_time/:
     get:
       summary: Get LLDP Polling time.
       description: Get LLDP polling time in seconds.
-      operationId: time_lldp
+      operationId: get_time
 
       responses:
           '200':
@@ -164,50 +178,71 @@ paths:
             content:
               application/json:
                 schema:
-                  $ref: '#/components/schemas/Lista'
-                example: {"polling_time": 3}
+                  $ref: '#/components/schemas/PollingTime'
+                example:
+                  polling_time: 3
 
     post:
       summary: Update the LLDP polling time at runtime.
       description: Update LLDP polling time at runtime, this change is not persistent.
-      operationId: update_polling_time
+      operationId: set_time
       requestBody:
         description: The new LLDP polling time in seconds.
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Lista'
+              $ref: '#/components/schemas/PollingTime'
             example:
-                # Properties of a referenced object
-                {"polling_time":4}
+              polling_time: 4
       responses:
         '200':
           description: OK
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Lista'
+                type: string
               example: 'Polling time has been updated.'
         '400':
           description: Bad format.
 
 components:
   schemas:
-    Lista:
+    PollingTime:
+      type: object
+      required:
+        - polling_time
+      properties:
+        polling_time:
+          anyOf:
+            - type: string
+              pattern: '^0*[1-9][0-9]*$'
+            - type: integer
+              minimum: 1
+    LivenessInterfacesRequest: # Can be referenced via '#/components/schemas/LivenessInterfacesRequest'
+      type: object
+      required: [interfaces]
+      properties:
+        interfaces:
+          type: array
+          minItems: 1
+          items:
+            type: string
+    Interfaces: # Can be referenced via '#/components/schemas/Interfaces'
       type: object
       properties:
-        interface:
+        interfaces:
           type: array
           items:
-            $ref: '#/components/schemas/Lista'
+            type: string
     LivenessInterface:
       type: object
       properties:
         id:
           type: string
-        last_hello_at: 
+        last_hello_at:
           type: string
+          nullable: true
         status:
           type: string
     LivenessInterfaces:
@@ -219,19 +254,20 @@ components:
             $ref: '#/components/schemas/LivenessInterface'
     LivenessInterfacesPair:
       type: object
+      required: [interface_a, interface_b, link_id, status]
       properties:
         interface_a:
-          type: object
           $ref: '#/components/schemas/LivenessInterface'
         interface_b:
-          type: object
           $ref: '#/components/schemas/LivenessInterface'
         link_id:
           type: string
+          nullable: true
         status:
           type: string
     LivenessInterfacesPairs:
       type: object
+      required: [pairs]
       properties:
         pairs:
           type: array

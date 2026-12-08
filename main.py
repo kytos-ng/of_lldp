@@ -1,4 +1,6 @@
 """NApp responsible to discover new switches and hosts."""
+
+import pathlib
 import struct
 from collections import defaultdict
 from datetime import datetime
@@ -22,7 +24,8 @@ from tenacity import (retry, retry_if_exception_type, stop_after_attempt,
 
 from kytos.core import KytosEvent, KytosNApp, log, rest
 from kytos.core.exceptions import KytosNoTagAvailableError, KytosTagError
-from kytos.core.helpers import alisten_to, listen_to
+from kytos.core.helpers import (alisten_to, avalidate_openapi, listen_to,
+                                load_spec, validate_openapi)
 from kytos.core.interface import Interface
 from kytos.core.link import Link
 from kytos.core.rest_api import (HTTPException, JSONResponse, Request,
@@ -35,6 +38,8 @@ from .controllers import LivenessController
 
 class Main(KytosNApp):
     """Main OF_LLDP NApp Class."""
+
+    spec = load_spec(pathlib.Path(__file__).parent / "openapi.yml")
 
     def setup(self):
         """Make this NApp run in a loop."""
@@ -57,11 +62,14 @@ class Main(KytosNApp):
             "kytos/of_core.switch.interfaces.created",
             "kytos/topology.switch.enabled",
         }
-        Link.register_status_func(f"{self.napp_id}_liveness",
-                                  LivenessManager.link_status_hook_liveness)
+        Link.register_status_func(
+            f"{self.napp_id}_liveness",
+            LivenessManager.link_status_hook_liveness,
+        )
         status_reason_func = LivenessManager.link_status_reason_hook_liveness
-        Link.register_status_reason_func(f"{self.napp_id}_liveness",
-                                         status_reason_func)
+        Link.register_status_reason_func(
+            f"{self.napp_id}_liveness", status_reason_func
+        )
         self.table_group = {"base": 0}
 
     @staticmethod
@@ -92,8 +100,11 @@ class Main(KytosNApp):
             for interface in interfaces:
                 # Interface marked to receive lldp packet
                 # Only send LLDP packet to active interface
-                if (not interface.lldp or not interface.is_active()
-                   or not interface.is_enabled()):
+                if (
+                    not interface.lldp
+                    or not interface.is_active()
+                    or not interface.is_enabled()
+                ):
                     continue
                 # Avoid the interface that connects to the controller.
                 if interface.port_number == local_port:
@@ -103,8 +114,9 @@ class Main(KytosNApp):
                 lldp.chassis_id.sub_value = DPID(switch.dpid)
                 lldp.port_id.sub_value = port_type(interface.port_number)
 
-                src_addr = try_to_gen_intf_mac(interface.address, switch.id,
-                                               interface.port_number)
+                src_addr = try_to_gen_intf_mac(
+                    interface.address, switch.id, interface.port_number
+                )
                 ethernet = Ethernet()
                 ethernet.ether_type = EtherType.LLDP
                 ethernet.source = src_addr
@@ -114,36 +126,43 @@ class Main(KytosNApp):
                 ethernet.vlans.append(VLAN(vid=self.vlan_id))
 
                 packet_out = self._build_lldp_packet_out(
-                                    of_version,
-                                    interface.port_number, ethernet.pack())
+                    of_version, interface.port_number, ethernet.pack()
+                )
 
                 if packet_out is None:
                     continue
 
                 event_out = KytosEvent(
-                    name='kytos/of_lldp.messages.out.ofpt_packet_out',
+                    name="kytos/of_lldp.messages.out.ofpt_packet_out",
                     priority=of_msg_prio(packet_out.header.message_type.value),
                     content={
-                            'destination': switch.connection,
-                            'message': packet_out})
+                        "destination": switch.connection,
+                        "message": packet_out,
+                    },
+                )
 
                 self.controller.buffers.msg_out.put(event_out)
                 log.debug(
-                    "Sending a LLDP PacketOut to the switch %s",
-                    switch.dpid)
+                    "Sending a LLDP PacketOut to the switch %s", switch.dpid
+                )
 
-                msg = 'Switch: %s (%s)'
-                msg += ' Interface: %s'
-                msg += ' -- LLDP PacketOut --'
-                msg += ' Ethernet: eth_type (%s) | src (%s) | dst (%s) /'
-                msg += ' LLDP: Switch (%s) | portno (%s)'
+                msg = "Switch: %s (%s)"
+                msg += " Interface: %s"
+                msg += " -- LLDP PacketOut --"
+                msg += " Ethernet: eth_type (%s) | src (%s) | dst (%s) /"
+                msg += " LLDP: Switch (%s) | portno (%s)"
 
                 log.debug(
                     msg,
-                    switch.connection, switch.dpid,
-                    interface.id, ethernet.ether_type,
-                    ethernet.source, ethernet.destination,
-                    switch.dpid, interface.port_number)
+                    switch.connection,
+                    switch.dpid,
+                    interface.id,
+                    ethernet.ether_type,
+                    ethernet.source,
+                    ethernet.destination,
+                    switch.dpid,
+                    interface.port_number,
+                )
 
         self.try_to_publish_stopped_loops()
         self.liveness_manager.reaper(self.dead_interval)
@@ -173,14 +192,16 @@ class Main(KytosNApp):
                         interface_a, interface_b, LoopState.stopped.value
                     )
             except (KeyError, AttributeError) as exc:
-                log.error("try_to_publish_stopped_loops failed with switch:"
-                          f"{dpid}, port_pair: {port_pair}. {str(exc)}")
+                log.error(
+                    "try_to_publish_stopped_loops failed with switch:"
+                    f"{dpid}, port_pair: {port_pair}. {str(exc)}"
+                )
 
     @listen_to(
-        'kytos/topology.switch.enabled',
-        'kytos/topology.switch.disabled',
-        'kytos/of_core.switch.interfaces.created',
-        'kytos/of_core.switch.interface.created',
+        "kytos/topology.switch.enabled",
+        "kytos/topology.switch.disabled",
+        "kytos/of_core.switch.interfaces.created",
+        "kytos/of_core.switch.interface.created",
     )
     def handle_lldp_flows(self, event):
         """Install or remove flows in a switch.
@@ -197,7 +218,7 @@ class Main(KytosNApp):
         """
         self._handle_lldp_flows(event)
 
-    @listen_to('.*.connection.lost')
+    @listen_to(".*.connection.lost")
     def on_connection_lost(self, event):
         """Handle connection lost."""
         self.handle_connection_lost(event)
@@ -207,7 +228,7 @@ class Main(KytosNApp):
         This is for keeping track to pop
         interfaces.created status accordingly
         """
-        switch = event.content['source'].switch
+        switch = event.content["source"].switch
         if not switch:
             return
         dpid = switch.dpid
@@ -237,11 +258,14 @@ class Main(KytosNApp):
             switch = self.controller.get_switch_by_dpid(dpid)
             interface_a = switch.interfaces[port_pair[0]]
             interface_b = switch.interfaces[port_pair[1]]
-            await self.loop_manager.handle_loop_stopped(interface_a,
-                                                        interface_b)
+            await self.loop_manager.handle_loop_stopped(
+                interface_a, interface_b
+            )
         except (KeyError, AttributeError) as exc:
-            log.error("on_lldp_loop_stopped failed with: "
-                      f"{event.content} {str(exc)}")
+            log.error(
+                "on_lldp_loop_stopped failed with: "
+                f"{event.content} {str(exc)}"
+            )
 
     @alisten_to("kytos/topology.topology_loaded")
     async def on_topology_loaded(self, event):
@@ -301,7 +325,7 @@ class Main(KytosNApp):
         flow is removed.
         """
         try:
-            dpid = event.content['dpid']
+            dpid = event.content["dpid"]
             switch = self.controller.get_switch_by_dpid(dpid)
             if not switch:
                 log.error(
@@ -311,7 +335,7 @@ class Main(KytosNApp):
                 return
         except KeyError:
             if event.name == "kytos/of_core.switch.interface.created":
-                self.use_vlan(event.content['interface'])
+                self.use_vlan(event.content["interface"])
                 return
             raise
 
@@ -328,9 +352,9 @@ class Main(KytosNApp):
             if event.name.startswith(topo_event_prefix):
                 self._flows_ev_updated_at[dpid] = event.timestamp
 
-            if event.name == 'kytos/of_core.switch.interfaces.created':
+            if event.name == "kytos/of_core.switch.interfaces.created":
                 self._rcvd_intfs_created[dpid] = event.timestamp
-            elif event.name == 'kytos/topology.switch.enabled':
+            elif event.name == "kytos/topology.switch.enabled":
                 if dpid not in self._rcvd_intfs_created:
                     log.info(
                         f"switch.enabled for {dpid}: deferring LLDP flow "
@@ -346,8 +370,10 @@ class Main(KytosNApp):
             try:
                 installed_flows = self.get_flows_by_switch(switch.id)
             except tenacity.RetryError as err:
-                msg = f"Error: {err.last_attempt.exception()} when "\
-                       "obtaining flows."
+                msg = (
+                    f"Error: {err.last_attempt.exception()} when "
+                    "obtaining flows."
+                )
                 log.error(msg)
                 return
             except ValueError as err:
@@ -355,19 +381,24 @@ class Main(KytosNApp):
                 return
 
             flow = None
-            if ((event.name in self._install_event_names
-                    and not installed_flows and switch.is_enabled())
-                    or ("switch.disabled" in event.name and installed_flows)):
-                flow = self._build_lldp_flow(of_version,
-                                             get_cookie(switch.dpid))
+            if (
+                event.name in self._install_event_names
+                and not installed_flows
+                and switch.is_enabled()
+            ) or ("switch.disabled" in event.name and installed_flows):
+                flow = self._build_lldp_flow(
+                    of_version, get_cookie(switch.dpid)
+                )
 
             if flow:
-                data = {'flows': [flow]}
+                data = {"flows": [flow]}
                 try:
                     self.send_flow(switch, event.name, data=data)
                 except tenacity.RetryError as err:
-                    msg = f"Error: {err.last_attempt.exception()} when"\
-                          f" sending flows to {switch.id}, {data}"
+                    msg = (
+                        f"Error: {err.last_attempt.exception()} when"
+                        f" sending flows to {switch.id}, {data}"
+                    )
                     log.error(msg)
 
     # pylint: disable=unexpected-keyword-arg
@@ -380,17 +411,17 @@ class Main(KytosNApp):
     )
     def send_flow(self, switch, event_name, data=None):
         """Send flows to flow_manager to be installed/deleted"""
-        endpoint = f'{settings.FLOW_MANAGER_URL}/flows/{switch.id}'
+        endpoint = f"{settings.FLOW_MANAGER_URL}/flows/{switch.id}"
         client_error = {424, 404, 400}
         if event_name in self._install_event_names:
-            for flow in data['flows']:
+            for flow in data["flows"]:
                 flow.pop("cookie_mask", None)
             res = httpx.post(endpoint, json=data, timeout=10)
             if res.is_server_error or res.status_code in client_error:
                 raise httpx.RequestError(res.text)
             self.use_vlan(*list(switch.interfaces.values()))
 
-        elif event_name == 'kytos/topology.switch.disabled':
+        elif event_name == "kytos/topology.switch.disabled":
             res = httpx.request("DELETE", endpoint, json=data, timeout=10)
             if res.is_server_error or res.status_code in client_error:
                 raise httpx.RequestError(res.text)
@@ -425,8 +456,10 @@ class Main(KytosNApp):
                     self.controller, self.vlan_id
                 )
                 if conflict:
-                    log.warning(f"Tags {conflict} was already available"
-                                f" in {switch.id}:{interface_id}")
+                    log.warning(
+                        f"Tags {conflict} was already available"
+                        f" in {switch.id}:{interface_id}"
+                    )
             except KytosTagError as err:
                 log.error(err)
 
@@ -440,9 +473,11 @@ class Main(KytosNApp):
         """Get of_lldp flows by switch"""
         start = settings.COOKIE_PREFIX << 56
         end = start | 0x00FFFFFFFFFFFFFF
-        endpoint = f'{settings.FLOW_MANAGER_URL}/stored_flows?state='\
-                   f'installed&cookie_range={start}&cookie_range={end}'\
-                   f'&dpid={dpid}'
+        endpoint = (
+            f"{settings.FLOW_MANAGER_URL}/stored_flows?state="
+            f"installed&cookie_range={start}&cookie_range={end}"
+            f"&dpid={dpid}"
+        )
         res = httpx.get(endpoint)
         if res.is_server_error or res.status_code == 404:
             raise httpx.RequestError(res.text)
@@ -450,7 +485,7 @@ class Main(KytosNApp):
             raise ValueError(res.json()["description"])
         return res.json()
 
-    @alisten_to('kytos/of_core.v0x04.messages.in.ofpt_packet_in')
+    @alisten_to("kytos/of_core.v0x04.messages.in.ofpt_packet_in")
     async def on_ofpt_packet_in(self, event):
         """Dispatch two KytosEvents to notify identified NNI interfaces.
 
@@ -483,8 +518,9 @@ class Main(KytosNApp):
             try:
                 switch_b = self.controller.get_switch_by_dpid(dpid.value)
                 port_type = UBInt32
-                port_b = self._unpack_non_empty(port_type,
-                                                lldp.port_id.sub_value)
+                port_b = self._unpack_non_empty(
+                    port_type, lldp.port_id.sub_value
+                )
             except AttributeError:
                 log.debug("Couldn't find datapath %s.", dpid.value)
 
@@ -498,20 +534,28 @@ class Main(KytosNApp):
                 return
 
             await self.loop_manager.process_if_looped(interface_a, interface_b)
-            await self.liveness_manager.consume_hello_if_enabled(interface_a,
-                                                                 interface_b)
-            event_out = KytosEvent(name='kytos/of_lldp.interface.is.nni',
-                                   content={'interface_a': interface_a,
-                                            'interface_b': interface_b})
+            await self.liveness_manager.consume_hello_if_enabled(
+                interface_a, interface_b
+            )
+            event_out = KytosEvent(
+                name="kytos/of_lldp.interface.is.nni",
+                content={
+                    "interface_a": interface_a,
+                    "interface_b": interface_b,
+                },
+            )
             await self.controller.buffers.app.aput(event_out)
 
     def notify_lldp_change(self, state, interface_ids):
         """Dispatch a KytosEvent to notify changes to the LLDP status."""
-        content = {'attribute': 'LLDP',
-                   'state': state,
-                   'interface_ids': interface_ids}
-        event_out = KytosEvent(name='kytos/of_lldp.network_status.updated',
-                               content=content)
+        content = {
+            "attribute": "LLDP",
+            "state": state,
+            "interface_ids": interface_ids,
+        }
+        event_out = KytosEvent(
+            name="kytos/of_lldp.network_status.updated", content=content
+        )
         self.controller.buffers.app.put(event_out)
 
     def publish_liveness_status(self, event_suffix, interfaces):
@@ -523,7 +567,7 @@ class Main(KytosNApp):
 
     def shutdown(self):
         """End of the application."""
-        log.debug('Shutting down...')
+        log.debug("Shutting down...")
 
     @staticmethod
     def _build_lldp_packet_out(version, port_number, data):
@@ -545,7 +589,7 @@ class Main(KytosNApp):
             action_output_class = AO13
             packet_out_class = PO13
         else:
-            log.info('Openflow version %s is not yet supported.', version)
+            log.info("Openflow version %s is not yet supported.", version)
             return None
 
         output_action = action_output_class()
@@ -557,8 +601,9 @@ class Main(KytosNApp):
 
         return packet_out
 
-    def _build_lldp_flow(self, version, cookie,
-                         cookie_mask=0xffffffffffffffff):
+    def _build_lldp_flow(
+        self, version, cookie, cookie_mask=0xFFFFFFFFFFFFFFFF
+    ):
         """Build a Flow message to send LLDP to the controller.
 
         Args:
@@ -572,20 +617,21 @@ class Main(KytosNApp):
         """
         flow = {}
         if version == 0x04:
-            flow['actions'] = [{'action_type': 'output',
-                                'port': Port13.OFPP_CONTROLLER}]
+            flow["actions"] = [
+                {"action_type": "output", "port": Port13.OFPP_CONTROLLER}
+            ]
         else:
             return None
 
         match = {}
         self.set_flow_table_group_owner(flow)
-        flow['priority'] = settings.FLOW_PRIORITY
-        flow['cookie'] = cookie
-        flow['cookie_mask'] = cookie_mask
-        match['dl_type'] = EtherType.LLDP
+        flow["priority"] = settings.FLOW_PRIORITY
+        flow["cookie"] = cookie
+        flow["cookie_mask"] = cookie_mask
+        match["dl_type"] = EtherType.LLDP
         if self.vlan_id:
-            match['dl_vlan'] = self.vlan_id
-        flow['match'] = match
+            match["dl_vlan"] = self.vlan_id
+        flow["match"] = match
 
         return flow
 
@@ -606,7 +652,7 @@ class Main(KytosNApp):
         """
         obj = desired_class()
 
-        if hasattr(data, 'value'):
+        if hasattr(data, "value"):
             data = data.value
 
         obj.unpack(data)
@@ -616,7 +662,7 @@ class Main(KytosNApp):
     def _get_data(self, request: Request) -> list:
         """Get request data."""
         data = get_json_or_400(request, self.controller.loop)
-        return data.get('interfaces', [])
+        return data.get("interfaces", [])
 
     def _get_interfaces(self):
         """Get all interfaces."""
@@ -634,12 +680,14 @@ class Main(KytosNApp):
         """Get interfaces enabled to receive LLDP packets."""
         return [inter.id for inter in self._get_interfaces() if inter.lldp]
 
-    @rest('v1/interfaces', methods=['GET'])
+    @rest("v1/interfaces/", methods=["GET"])
+    @avalidate_openapi(spec)
     async def get_lldp_interfaces(self, _request: Request) -> JSONResponse:
         """Return all the interfaces that have LLDP traffic enabled."""
         return JSONResponse({"interfaces": self._get_lldp_interfaces()})
 
-    @rest('v1/interfaces/disable', methods=['POST'])
+    @rest("v1/interfaces/disable/", methods=["POST"])
+    @validate_openapi(spec)
     def disable_lldp(self, request: Request) -> JSONResponse:
         """Disables an interface to receive LLDP packets."""
         interface_ids = self._get_data(request)
@@ -660,7 +708,7 @@ class Main(KytosNApp):
             else:
                 error_list.append(id_)
         if changed_interfaces:
-            self.notify_lldp_change('disabled', changed_interfaces)
+            self.notify_lldp_change("disabled", changed_interfaces)
             intf_ids = [intf.id for intf in intfs]
             with self._liveness_ops_lock:
                 self.liveness_controller.disable_interfaces(intf_ids)
@@ -668,13 +716,15 @@ class Main(KytosNApp):
             self.publish_liveness_status("disabled", intfs)
         if not error_list:
             return JSONResponse(
-                "All the requested interfaces have been disabled.")
+                "All the requested interfaces have been disabled."
+            )
 
         # Return a list of interfaces that couldn't be disabled
         msg_error = "Some interfaces couldn't be found and deactivated: "
         return JSONResponse({msg_error: error_list}, status_code=400)
 
-    @rest('v1/interfaces/enable', methods=['POST'])
+    @rest("v1/interfaces/enable/", methods=["POST"])
+    @validate_openapi(spec)
     def enable_lldp(self, request: Request) -> JSONResponse:
         """Enable an interface to receive LLDP packets."""
         interface_ids = self._get_data(request)
@@ -693,16 +743,18 @@ class Main(KytosNApp):
             else:
                 error_list.append(id_)
         if changed_interfaces:
-            self.notify_lldp_change('enabled', changed_interfaces)
+            self.notify_lldp_change("enabled", changed_interfaces)
         if not error_list:
             return JSONResponse(
-                "All the requested interfaces have been enabled.")
+                "All the requested interfaces have been enabled."
+            )
 
         # Return a list of interfaces that couldn't be enabled
         msg_error = "Some interfaces couldn't be found and activated: "
         return JSONResponse({msg_error: error_list}, status_code=400)
 
-    @rest("v1/liveness/enable", methods=["POST"])
+    @rest("v1/liveness/enable/", methods=["POST"])
+    @validate_openapi(spec)
     def enable_liveness(self, request: Request) -> JSONResponse:
         """Enable liveness link detection on interfaces."""
         intf_ids = self._get_data(request)
@@ -724,7 +776,8 @@ class Main(KytosNApp):
             self.publish_liveness_status("enabled", intfs)
         return JSONResponse({})
 
-    @rest("v1/liveness/disable", methods=["POST"])
+    @rest("v1/liveness/disable/", methods=["POST"])
+    @validate_openapi(spec)
     def disable_liveness(self, request: Request) -> JSONResponse:
         """Disable liveness link detection on interfaces."""
         intf_ids = self._get_data(request)
@@ -744,6 +797,7 @@ class Main(KytosNApp):
         return JSONResponse({})
 
     @rest("v1/liveness/", methods=["GET"])
+    @avalidate_openapi(spec)
     async def get_liveness_interfaces(self, request: Request) -> JSONResponse:
         """Get liveness interfaces."""
         args = request.query_params
@@ -753,7 +807,7 @@ class Main(KytosNApp):
                 interface_id
             )
             if not status:
-                return {"interfaces": []}, 200
+                return JSONResponse({"interfaces": []})
             body = {
                 "interfaces": [
                     {
@@ -769,13 +823,20 @@ class Main(KytosNApp):
             status, last_hello_at = self.liveness_manager.get_interface_status(
                 interface_id
             )
-            interfaces.append({"id": interface_id, "status": status,
-                              "last_hello_at": last_hello_at})
+            interfaces.append(
+                {
+                    "id": interface_id,
+                    "status": status,
+                    "last_hello_at": last_hello_at,
+                }
+            )
         return JSONResponse({"interfaces": interfaces})
 
     @rest("v1/liveness/pair", methods=["GET"])
-    async def get_liveness_interface_pairs(self,
-                                           _request: Request) -> JSONResponse:
+    @avalidate_openapi(spec)
+    async def get_liveness_interface_pairs(
+        self, _request: Request
+    ) -> JSONResponse:
         """Get liveness interface pairs."""
         pairs = []
         for entry in list(self.liveness_manager.liveness.values()):
@@ -793,40 +854,47 @@ class Main(KytosNApp):
                     "last_hello_at": lsm.ilsm_b.last_hello_at,
                 },
                 "link_id": link.id if link else None,
-                "status": lsm.state
+                "status": lsm.state,
             }
             pairs.append(pair)
         return JSONResponse({"pairs": pairs})
 
-    @rest('v1/polling_time', methods=['GET'])
+    @rest("v1/polling_time/", methods=["GET"])
+    @avalidate_openapi(spec)
     async def get_time(self, _request: Request) -> JSONResponse:
         """Get LLDP polling time in seconds."""
         return JSONResponse({"polling_time": self.polling_time})
 
-    @rest('v1/polling_time', methods=['POST'])
+    @rest("v1/polling_time/", methods=["POST"])
+    @avalidate_openapi(spec)
     async def set_time(self, request: Request) -> JSONResponse:
         """Set LLDP polling time."""
         # pylint: disable=attribute-defined-outside-init
         try:
             payload = await aget_json_or_400(request)
-            polling_time = int(payload['polling_time'])
+            polling_time = int(payload["polling_time"])
             if polling_time <= 0:
-                msg = f"invalid polling_time {polling_time}, " \
-                        "must be greater than zero"
+                msg = (
+                    f"invalid polling_time {polling_time}, "
+                    "must be greater than zero"
+                )
                 raise HTTPException(400, detail=msg)
             self.polling_time = polling_time
             self.execute_as_loop(self.polling_time)
-            log.info("Polling time has been updated to %s"
-                     " second(s), but this change will not be saved"
-                     " permanently.", self.polling_time)
+            log.info(
+                "Polling time has been updated to %s"
+                " second(s), but this change will not be saved"
+                " permanently.",
+                self.polling_time,
+            )
             return JSONResponse("Polling time has been updated.")
         except (ValueError, KeyError) as error:
             msg = f"This operation is not completed: {error}"
             raise HTTPException(400, detail=msg) from error
 
-    def set_flow_table_group_owner(self,
-                                   flow: dict,
-                                   group: str = "base") -> dict:
+    def set_flow_table_group_owner(
+        self, flow: dict, group: str = "base"
+    ) -> dict:
         """Set owner, table_group and table_id"""
         flow["table_id"] = self.table_group[group]
         flow["owner"] = "of_lldp"
@@ -844,12 +912,15 @@ class Main(KytosNApp):
             return
         for group in table_group:
             if group not in settings.TABLE_GROUP_ALLOWED:
-                log.error(f'The table group "{group}" is not allowed for '
-                          f'of_lldp. Allowed table groups are '
-                          f'{settings.TABLE_GROUP_ALLOWED}')
+                log.error(
+                    f'The table group "{group}" is not allowed for '
+                    f"of_lldp. Allowed table groups are "
+                    f"{settings.TABLE_GROUP_ALLOWED}"
+                )
                 return
         self.table_group.update(table_group)
         content = {"group_table": self.table_group}
-        event_out = KytosEvent(name="kytos/of_lldp.enable_table",
-                               content=content)
+        event_out = KytosEvent(
+            name="kytos/of_lldp.enable_table", content=content
+        )
         await self.controller.buffers.app.aput(event_out)
