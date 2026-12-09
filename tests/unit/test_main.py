@@ -962,3 +962,35 @@ class TestMain:
         assert "some_id" in self.napp.liveness_manager.interfaces
         assert intf.id not in self.napp.liveness_manager.interfaces
         assert not self.napp.liveness_controller.delete_interfaces.call_count
+
+    async def test_interfaces_disable_malformed_content(self):
+        """Test disable_lldp with a malformed request content."""
+        data = []
+        self.napp.controller.loop = asyncio.get_running_loop()
+        endpoint = f"{self.base_endpoint}/interfaces/disable/"
+        response = await self.api_client.post(endpoint, json=data)
+        assert response.status_code == 400
+
+    async def test_interfaces_enable_malformed_content(self):
+        """Test enable_lldp with a malformed request content."""
+        data = []
+        self.napp.controller.loop = asyncio.get_running_loop()
+        endpoint = f"{self.base_endpoint}/interfaces/enable/"
+        response = await self.api_client.post(endpoint, json=data)
+        assert response.status_code == 400
+
+    async def test_liveness_disable_malformed_content(self):
+        """Test enable_liveness with a malformed request content."""
+        data = []
+        self.napp.controller.loop = asyncio.get_running_loop()
+        endpoint = f"{self.base_endpoint}/liveness/disable/"
+        response = await self.api_client.post(endpoint, json=data)
+        assert response.status_code == 400
+
+    async def test_liveness_enable_malformed_content(self):
+        """Test disable_liveness with a malformed request content."""
+        data = []
+        self.napp.controller.loop = asyncio.get_running_loop()
+        endpoint = f"{self.base_endpoint}/liveness/enable/"
+        response = await self.api_client.post(endpoint, json=data)
+        assert response.status_code == 400
